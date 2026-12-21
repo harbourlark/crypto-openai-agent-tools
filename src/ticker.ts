@@ -1,4 +1,5 @@
 import { fetchExchangeOrderBook } from "./orderbook.js";
+import { withTimeout } from "./validation.js";
 import type { ExchangeId, ExchangeTicker, NormalizedOrderBook } from "./types.js";
 
 /** Derives best bid, best ask, mid and spread from a normalised order book. */
@@ -21,6 +22,6 @@ export function bookToTicker(book: NormalizedOrderBook): ExchangeTicker {
 }
 
 /** Fetches a live top-of-book ticker for one exchange via its Siebly SDK. */
-export async function fetchTicker(exchange: ExchangeId, symbol: string): Promise<ExchangeTicker> {
-  return bookToTicker(await fetchExchangeOrderBook(exchange, symbol, 5));
+export async function fetchTicker(exchange: ExchangeId, symbol: string, timeoutMs?: number): Promise<ExchangeTicker> {
+  return bookToTicker(await withTimeout(fetchExchangeOrderBook(exchange, symbol, 5), timeoutMs, exchange));
 }

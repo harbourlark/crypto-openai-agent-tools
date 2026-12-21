@@ -2,7 +2,8 @@ import { Agent, tool } from "@openai/agents";
 import { z } from "zod";
 import { fetchCandles } from "./candles.js";
 import { inspectBase, searchMarkets } from "./markets.js";
-import { fetchExchangeOrderBook, fetchHyperliquidPerps } from "./orderbook.js";
+import { fetchExchangeOrderBook, fetchHyperliquidPerps, normalizeBase } from "./orderbook.js";
+import { assertRange, resolveExchanges } from "./validation.js";
 import { placeLimitOrder, type PlaceLimitOrderOptions } from "./orders.js";
 import { bookToTicker, fetchTicker } from "./ticker.js";
 import { ALL_EXCHANGES, INTERVALS, type ExchangeId, type ExchangeTicker } from "./types.js";
@@ -24,19 +25,34 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function pickExchanges(exchanges: readonly ExchangeId[] | null): ExchangeId[] | undefined {
-  return exchanges && exchanges.length > 0 ? [...exchanges] : undefined;
+/** Options shared by the read-only market data tools. */
+export interface MarketToolOptions {
+  /** Default exchange subset when the model passes null. Defaults to all 10. */
+  exchanges?: readonly ExchangeId[];
+  /** Per-exchange timeout for multi-exchange calls. Defaults to 12000 ms. */
+  timeoutMs?: number;
 }
 
-export function createTickerTool() {
+function pickExchanges(requested: readonly string[] | null, defaults?: readonly ExchangeId[]): ExchangeId[] {
+  return resolveExchanges(requested) ?? resolveExchanges(defaults) ?? [...ALL_EXCHANGES];
+}
+
+function resolveTimeout(timeoutMs: number | undefined): number {
+  return assertRange(timeoutMs ?? 12_000, 100, 120_000, "timeoutMs");
+}
+
+export function createTickerTool(options: MarketToolOptions = {}) {
+  const timeoutMs = resolveTimeout(options.timeoutMs);
+  resolveExchanges(options.exchanges);
   return tool({
     name: "get_crypto_ticker",
     description:
       "Live best bid, best ask, mid price and spread (bps) for a crypto asset across Hyperliquid, Binance, Bybit, OKX, Bitget, KuCoin, Gate.io, Coinbase, Kraken and HTX.",
     parameters: z.object({ symbol: symbolSchema, exchanges: exchangesSchema }),
     async execute({ symbol, exchanges }) {
-      const targets: readonly ExchangeId[] = pickExchanges(exchanges) ?? ALL_EXCHANGES;
-      const settled = await Promise.allSettled(targets.map((ex) => fetchTicker(ex, symbol)));
+      const targets = pickExchanges(exchanges, options.exchanges);
+      const base = normalizeBase(symbol);
+      const settled = await Promise.allSettled(targets.map((ex) => fetchTicker(ex, base, timeoutMs)));
       const tickers: ExchangeTicker[] = [];
       const errors: { exchange: ExchangeId; message: string }[] = [];
       settled.forEach((s, i) => {
@@ -94,7 +110,9 @@ export function createCandlesTool() {
   });
 }
 
-export function createMarketsTool() {
+export function createMarketsTool(options: MarketToolOptions = {}) {
+  const timeoutMs = resolveTimeout(options.timeoutMs);
+  resolveExchanges(options.exchanges);
   return tool({
     name: "get_crypto_markets",
     description:
@@ -107,8 +125,9 @@ export function createMarketsTool() {
     }),
     async execute({ base, query, exchanges, limit }) {
       const max = limit ?? 20;
-      const options = { exchanges: pickExchanges(exchanges) };
-      const result = base ? await inspectBase(base, options) : await searchMarkets(query ?? "", { ...options, limit: max });
+      const scope = { exchanges: pickExchanges(exchanges, options.exchanges), timeoutMs };
+      if (!base && !query?.trim()) throw new Error("Provide either base (for example BTC) or a non-blank query.");
+      const result = base ? await inspectBase(base, scope) : await searchMarkets(query ?? "", { ...scope, limit: max });
       return JSON.stringify({ ...result, markets: result.markets.slice(0, max) });
     },
   });
@@ -148,19 +167,20 @@ export function createLimitOrderTool(options: PlaceLimitOrderOptions = {}) {
   });
 }
 
-export interface CryptoAgentToolsOptions extends PlaceLimitOrderOptions {
+export interface CryptoAgentToolsOptions extends PlaceLimitOrderOptions, MarketToolOptions {
   /** Include prepare_or_place_limit_order. Defaults to true; the tool itself still defaults to dry run. */
   includeOrderTool?: boolean;
 }
 
 /** Creates the full @openai/agents toolset. */
 export function createCryptoAgentTools(options: CryptoAgentToolsOptions = {}) {
-  const { includeOrderTool = true, ...orderOptions } = options;
+  const { includeOrderTool = true, exchanges, timeoutMs, ...orderOptions } = options;
+  const marketOptions: MarketToolOptions = { exchanges, timeoutMs };
   const tools = [
-    createTickerTool(),
+    createTickerTool(marketOptions),
     createOrderBookTool(),
     createCandlesTool(),
-    createMarketsTool(),
+    createMarketsTool(marketOptions),
     createHyperliquidFundingTool(),
   ];
   return includeOrderTool ? [...tools, createLimitOrderTool(orderOptions)] : tools;

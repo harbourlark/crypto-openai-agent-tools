@@ -13,6 +13,7 @@ import { SpotClient as KrakenSpotClient, type SpotSubmitOrderParams } from "@sie
 import { SpotClient as HtxSpotClient, type SpotV1OrderPlaceReq } from "@siebly/htx-api";
 import { fetchExchangeOrderBook, normalizeBase } from "./orderbook.js";
 import { bookToTicker } from "./ticker.js";
+import { assertPositive, assertRange, isExchangeId } from "./validation.js";
 import type {
   ApiKeyCredentials,
   ExchangeCredentials,
@@ -151,7 +152,7 @@ export function prepareLimitOrder(
 
 function requireKeys(exchange: ExchangeId, creds: ApiKeyCredentials | undefined): ApiKeyCredentials {
   if (!creds) {
-    throw new Error(`No credentials configured for ${exchange}. Pass them via createCryptoLangChainTools({ credentials }).`);
+    throw new Error(`No credentials configured for ${exchange}. Pass them via createCryptoAgentTools({ credentials }).`);
   }
   return creds;
 }
@@ -223,13 +224,14 @@ export async function placeLimitOrder(
   input: LimitOrderInput,
   options: PlaceLimitOrderOptions = {},
 ): Promise<LimitOrderResult> {
-  const maxNotionalUsd = options.maxNotionalUsd ?? 100;
-  const maxDistanceBps = options.maxDistanceFromMidBps ?? 1000;
+  const maxNotionalUsd = assertPositive(options.maxNotionalUsd ?? 100, "maxNotionalUsd");
+  const maxDistanceBps = assertRange(options.maxDistanceFromMidBps ?? 1000, 1, 5000, "maxDistanceFromMidBps");
   const dryRun = input.dryRun ?? true;
 
-  if (!(input.size > 0) || !(input.price > 0)) {
-    throw new Error("size and price must both be positive numbers.");
-  }
+  if (!isExchangeId(input.exchange)) throw new Error(`Unknown exchange "${String(input.exchange)}".`);
+  if (input.side !== "buy" && input.side !== "sell") throw new Error('side must be "buy" or "sell".');
+  assertPositive(input.size, "size");
+  assertPositive(input.price, "price");
   const notionalUsd = input.size * input.price;
   if (notionalUsd > maxNotionalUsd) {
     throw new Error(`Order notional ${notionalUsd.toFixed(2)} USD exceeds maxNotionalUsd ${maxNotionalUsd}.`);

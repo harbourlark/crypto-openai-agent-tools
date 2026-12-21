@@ -8,6 +8,11 @@ import {
   createMarketsTool,
   createOrderBookTool,
   createTickerTool,
+  clearClientCache,
+  fetchCandles,
+  fetchTicker,
+  placeLimitOrder,
+  resolveExchanges,
   type ExchangeTicker,
 } from "../index.js";
 
@@ -71,6 +76,26 @@ for (const exchange of ["hyperliquid", "binance"] as const) {
     { exchange, symbol: "BTC", side: "buy", size: 0.0002, price: Math.round(mid * 0.97), dryRun: null });
   check("limit order dry run " + exchange, order.dryRun === true, "notional " + order.notionalUsd + " USD, " + order.distanceFromMidBps + " bps from mid, request " + JSON.stringify(order.request));
 }
+
+// Input validation and guardrail checks: each must be rejected before any order is sent.
+async function rejects(label: string, run: () => Promise<unknown>): Promise<void> {
+  try {
+    await run();
+    check("rejects " + label, false, "was accepted");
+  } catch (err) {
+    check("rejects " + label, true, err instanceof Error ? err.message : String(err));
+  }
+}
+await rejects("blank symbol", () => fetchTicker("binance", "   "));
+await rejects("unknown exchange", () => Promise.resolve(resolveExchanges(["binance", "nope"])));
+await rejects("out-of-range candle limit", () => fetchCandles({ exchange: "hyperliquid", symbol: "BTC", limit: 0 }));
+await rejects("notional over cap", () => placeLimitOrder({ exchange: "hyperliquid", symbol: "BTC", side: "buy", size: 1, price: 1000 }, { maxNotionalUsd: 50 }));
+await rejects("price far from mid", () => placeLimitOrder({ exchange: "binance", symbol: "BTC", side: "buy", size: 0.00001, price: 1000 }, { maxNotionalUsd: 50 }));
+const deduped = resolveExchanges(["binance", "BINANCE", "hyperliquid"]) ?? [];
+check("dedupes exchanges", deduped.join(",") === "binance,hyperliquid", deduped.join(","));
+clearClientCache();
+const afterClear = await fetchTicker("hyperliquid", "BTC");
+check("client cache reset", afterClear.midPrice > 0, "fresh Hyperliquid client mid " + afterClear.midPrice);
 
 console.log(failures === 0 ? "\nAll smoke checks passed." : "\n" + failures + " smoke check(s) failed.");
 process.exitCode = failures === 0 ? 0 : 1;

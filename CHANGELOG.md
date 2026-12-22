@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0 - 2026-12-22
+
+### Added
+- Zero-network `crypto-openai-agent-tools/analytics` subpath export with pure typed analytics helpers: `computeOrderBookImbalance`, `summariseCrossExchangeSpread`, `summariseCandles` and `rankHyperliquidFundingExtremes`.
+- 4 new `@openai/agents` function tools (10 tools total by default): `analyse_crypto_orderbook_imbalance`, `analyse_cross_exchange_spread`, `analyse_hyperliquid_funding_extremes` and `analyse_crypto_candles`.
+- `includeAnalyticsTools` option (default `true`) on `createCryptoAgentTools` and `createCryptoMarketAgent`.
+- Deterministic `node:test` unit test suite (`test/analytics.test.mjs`) wired into `npm test`, `prepublishOnly` and Node 20/22 CI.
+- Live analytics tool checks in `npm run smoke`.
+
 ## 0.1.1 - 2026-12-21
 
 ### Added

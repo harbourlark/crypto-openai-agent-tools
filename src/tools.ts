@@ -1,5 +1,11 @@
 import { Agent, tool } from "@openai/agents";
 import { z } from "zod";
+import {
+  computeOrderBookImbalance,
+  rankHyperliquidFundingExtremes,
+  summariseCandles,
+  summariseCrossExchangeSpread,
+} from "./analytics.js";
 import { fetchCandles } from "./candles.js";
 import { inspectBase, searchMarkets } from "./markets.js";
 import { fetchExchangeOrderBook, fetchHyperliquidPerps, normalizeBase } from "./orderbook.js";
@@ -41,6 +47,24 @@ function resolveTimeout(timeoutMs: number | undefined): number {
   return assertRange(timeoutMs ?? 12_000, 100, 120_000, "timeoutMs");
 }
 
+async function fetchTickersAcross(
+  symbol: string,
+  targets: readonly ExchangeId[],
+  timeoutMs: number,
+): Promise<{ tickers: ExchangeTicker[]; errors: { exchange: ExchangeId; message: string }[] }> {
+  const base = normalizeBase(symbol);
+  const settled = await Promise.allSettled(targets.map((ex) => fetchTicker(ex, base, timeoutMs)));
+  const tickers: ExchangeTicker[] = [];
+  const errors: { exchange: ExchangeId; message: string }[] = [];
+  settled.forEach((s, i) => {
+    const exchange = targets[i];
+    if (!exchange) return;
+    if (s.status === "fulfilled") tickers.push(s.value);
+    else errors.push({ exchange, message: errorMessage(s.reason) });
+  });
+  return { tickers, errors };
+}
+
 export function createTickerTool(options: MarketToolOptions = {}) {
   const timeoutMs = resolveTimeout(options.timeoutMs);
   resolveExchanges(options.exchanges);
@@ -51,16 +75,7 @@ export function createTickerTool(options: MarketToolOptions = {}) {
     parameters: z.object({ symbol: symbolSchema, exchanges: exchangesSchema }),
     async execute({ symbol, exchanges }) {
       const targets = pickExchanges(exchanges, options.exchanges);
-      const base = normalizeBase(symbol);
-      const settled = await Promise.allSettled(targets.map((ex) => fetchTicker(ex, base, timeoutMs)));
-      const tickers: ExchangeTicker[] = [];
-      const errors: { exchange: ExchangeId; message: string }[] = [];
-      settled.forEach((s, i) => {
-        const exchange = targets[i];
-        if (!exchange) return;
-        if (s.status === "fulfilled") tickers.push(s.value);
-        else errors.push({ exchange, message: errorMessage(s.reason) });
-      });
+      const { tickers, errors } = await fetchTickersAcross(symbol, targets, timeoutMs);
       return JSON.stringify({ symbol, tickers, errors });
     },
   });
@@ -148,6 +163,79 @@ export function createHyperliquidFundingTool() {
   });
 }
 
+export function createOrderBookImbalanceTool() {
+  return tool({
+    name: "analyse_crypto_orderbook_imbalance",
+    description:
+      "Computes top-of-book bid/ask depth, volume imbalance, notional imbalance and directional pressure from a live L2 order book on one of 10 exchanges.",
+    parameters: z.object({
+      exchange: exchangeSchema,
+      symbol: symbolSchema,
+      levels: z.number().int().min(1).max(50).nullable().describe("Levels per side to analyse, or null for 10."),
+    }),
+    async execute({ exchange, symbol, levels }) {
+      const depth = levels ?? 10;
+      const book = await fetchExchangeOrderBook(exchange, symbol, depth);
+      return JSON.stringify(computeOrderBookImbalance(book, depth));
+    },
+  });
+}
+
+export function createCrossExchangeSpreadTool(options: MarketToolOptions = {}) {
+  const timeoutMs = resolveTimeout(options.timeoutMs);
+  resolveExchanges(options.exchanges);
+  return tool({
+    name: "analyse_cross_exchange_spread",
+    description:
+      "Compares live best bid, best ask, mid dispersion and tightest/widest spreads for an asset across Hyperliquid, Binance, Bybit, OKX, Bitget, KuCoin, Gate.io, Coinbase, Kraken and HTX.",
+    parameters: z.object({
+      symbol: symbolSchema,
+      exchanges: exchangesSchema,
+    }),
+    async execute({ symbol, exchanges }) {
+      const targets = pickExchanges(exchanges, options.exchanges);
+      const { tickers, errors } = await fetchTickersAcross(symbol, targets, timeoutMs);
+      const summary = summariseCrossExchangeSpread(tickers);
+      return JSON.stringify({ symbol, summary, tickers, errors });
+    },
+  });
+}
+
+export function createHyperliquidFundingExtremesTool() {
+  return tool({
+    name: "analyse_hyperliquid_funding_extremes",
+    description:
+      "Ranks live Hyperliquid perpetuals with the highest positive funding rates, most negative funding rates and highest 24h notional volume.",
+    parameters: z.object({
+      sampleSize: z.number().int().min(5).max(200).nullable().describe("Top volume perps to scan, or null for 50."),
+      topN: z.number().int().min(1).max(20).nullable().describe("Entries per bucket, or null for 5."),
+    }),
+    async execute({ sampleSize, topN }) {
+      const perps = await fetchHyperliquidPerps(undefined, sampleSize ?? 50);
+      return JSON.stringify(rankHyperliquidFundingExtremes(perps, topN ?? 5));
+    },
+  });
+}
+
+export function createCandleSummaryTool() {
+  return tool({
+    name: "analyse_crypto_candles",
+    description:
+      "Summarises live OHLCV candles on one of 10 exchanges into open/close change, high/low range, VWAP, average bar range (bps) and realised volatility (bps).",
+    parameters: z.object({
+      exchange: exchangeSchema,
+      symbol: symbolSchema,
+      interval: z.enum(INTERVALS).nullable().describe("Candle interval, or null for 1h."),
+      limit: z.number().int().min(2).max(200).nullable().describe("Number of candles to analyse, or null for 24."),
+    }),
+    async execute({ exchange, symbol, interval, limit }) {
+      const resolved = interval ?? "1h";
+      const candles = await fetchCandles({ exchange, symbol, interval: resolved, limit: limit ?? 24 });
+      return JSON.stringify(summariseCandles(candles));
+    },
+  });
+}
+
 export function createLimitOrderTool(options: PlaceLimitOrderOptions = {}) {
   return tool({
     name: "prepare_or_place_limit_order",
@@ -170,20 +258,31 @@ export function createLimitOrderTool(options: PlaceLimitOrderOptions = {}) {
 export interface CryptoAgentToolsOptions extends PlaceLimitOrderOptions, MarketToolOptions {
   /** Include prepare_or_place_limit_order. Defaults to true; the tool itself still defaults to dry run. */
   includeOrderTool?: boolean;
+  /** Include the 4 analytics tools (order book imbalance, cross-exchange spread, Hyperliquid funding extremes, candle summary). Defaults to true. */
+  includeAnalyticsTools?: boolean;
 }
 
 /** Creates the full @openai/agents toolset. */
 export function createCryptoAgentTools(options: CryptoAgentToolsOptions = {}) {
-  const { includeOrderTool = true, exchanges, timeoutMs, ...orderOptions } = options;
+  const { includeOrderTool = true, includeAnalyticsTools = true, exchanges, timeoutMs, ...orderOptions } = options;
   const marketOptions: MarketToolOptions = { exchanges, timeoutMs };
-  const tools = [
+  const baseTools = [
     createTickerTool(marketOptions),
     createOrderBookTool(),
     createCandlesTool(),
     createMarketsTool(marketOptions),
     createHyperliquidFundingTool(),
   ];
-  return includeOrderTool ? [...tools, createLimitOrderTool(orderOptions)] : tools;
+  const analyticsTools = includeAnalyticsTools
+    ? [
+        createOrderBookImbalanceTool(),
+        createCrossExchangeSpreadTool(marketOptions),
+        createHyperliquidFundingExtremesTool(),
+        createCandleSummaryTool(),
+      ]
+    : [];
+  const orderTools = includeOrderTool ? [createLimitOrderTool(orderOptions)] : [];
+  return [...baseTools, ...analyticsTools, ...orderTools];
 }
 
 export interface CryptoMarketAgentOptions extends CryptoAgentToolsOptions {
@@ -193,7 +292,7 @@ export interface CryptoMarketAgentOptions extends CryptoAgentToolsOptions {
 }
 
 export const DEFAULT_INSTRUCTIONS =
-  "You answer questions about live crypto market data on Hyperliquid, Binance, Bybit, OKX, Bitget, KuCoin, Gate.io, Coinbase, Kraken and HTX. Always call a tool for prices, books, candles, markets or funding instead of guessing. Orders are prepared as dry runs unless the user explicitly asks to submit and credentials are configured. Do not give investment advice.";
+  "You answer questions about live crypto market data on Hyperliquid, Binance, Bybit, OKX, Bitget, KuCoin, Gate.io, Coinbase, Kraken and HTX. Always call a tool for prices, books, candles, markets, funding or analytics instead of guessing. Orders are prepared as dry runs unless the user explicitly asks to submit and credentials are configured. Do not give investment advice.";
 
 /** Creates a ready-to-run Agent with the crypto toolset attached. */
 export function createCryptoMarketAgent(options: CryptoMarketAgentOptions = {}) {

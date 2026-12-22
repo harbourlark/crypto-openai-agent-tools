@@ -1,10 +1,14 @@
 export {
   createCandlesTool,
+  createCandleSummaryTool,
+  createCrossExchangeSpreadTool,
   createCryptoAgentTools,
   createCryptoMarketAgent,
+  createHyperliquidFundingExtremesTool,
   createHyperliquidFundingTool,
   createLimitOrderTool,
   createMarketsTool,
+  createOrderBookImbalanceTool,
   createOrderBookTool,
   createTickerTool,
   DEFAULT_INSTRUCTIONS,
@@ -12,6 +16,17 @@ export {
   type CryptoMarketAgentOptions,
   type MarketToolOptions,
 } from "./tools.js";
+export {
+  computeOrderBookImbalance,
+  rankHyperliquidFundingExtremes,
+  summariseCandles,
+  summariseCrossExchangeSpread,
+  type BookPressure,
+  type CandleSummary,
+  type CrossExchangeSpreadSummary,
+  type HyperliquidFundingExtremes,
+  type OrderBookImbalance,
+} from "./analytics.js";
 export { fetchCandles } from "./candles.js";
 export { fetchMarkets, inspectBase, searchMarkets } from "./markets.js";
 export { EXCHANGE_DESCRIPTORS, fetchExchangeOrderBook, fetchHyperliquidPerps, normalizeBase } from "./orderbook.js";

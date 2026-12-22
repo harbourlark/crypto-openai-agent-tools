@@ -6,9 +6,9 @@
 [![OpenAI Agents SDK](https://img.shields.io/badge/%40openai%2Fagents-0.24-black.svg)](https://github.com/openai/openai-agents-js)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-Typed [OpenAI Agents SDK](https://github.com/openai/openai-agents-js) (`@openai/agents`) function tools in TypeScript for live **Hyperliquid** perpetuals and cross-exchange crypto market data across **10 exchanges**, plus a guarded limit order tool that runs as a dry run by default.
+Typed [OpenAI Agents SDK](https://github.com/openai/openai-agents-js) (`@openai/agents`) function tools and pure zero-network market analytics in TypeScript for live **Hyperliquid** perpetuals and cross-exchange crypto market data across **10 exchanges**, plus a guarded limit order tool that runs as a dry run by default.
 
-Every request goes through the open-source [Siebly](https://siebly.io) JavaScript and TypeScript SDKs, so this repo has no hand-written REST calls, signing code or hardcoded exchange endpoints. Public market data needs no exchange API keys.
+Every request goes through the open-source [Siebly](https://siebly.io) ([siebly.com](https://siebly.com)) JavaScript and TypeScript SDKs, so this repo has no hand-written REST calls, signing code or hardcoded exchange endpoints. Public market data needs no exchange API keys.
 
 ## Architecture
 
@@ -17,15 +17,18 @@ Every request goes through the open-source [Siebly](https://siebly.io) JavaScrip
                             |
                             v
         createCryptoMarketAgent() / createCryptoAgentTools(options?)
-   +-------------------------------------------------------------+
-   | 6 strict zod function tools                                 |
-   |  ticker | orderbook | candles | markets | HL funding | order |
-   +-------------------------------------------------------------+
-   | validation: symbols, exchanges (deduped), numeric bounds,   |
-   | notional cap, distance-from-mid guardrail, timeouts         |
-   +-------------------------------------------------------------+
-   | lazy per-exchange Siebly REST client cache (clearClientCache)|
-   +-------------------------------------------------------------+
+   +---------------------------------------------------------------+
+   | 10 strict zod function tools                                  |
+   |  Data (5): ticker | orderbook | candles | markets | HL funding|
+   |  Analytics (4): imbalance | spread | HL extremes | candle sum |
+   |  Execution (1): guarded limit order (dryRun by default)       |
+   +---------------------------------------------------------------+
+   | pure analytics subpath: crypto-openai-agent-tools/analytics   |
+   | validation: symbols, exchanges (deduped), numeric bounds,     |
+   | notional cap, distance-from-mid guardrail, timeouts           |
+   +---------------------------------------------------------------+
+   | lazy per-exchange Siebly REST client cache (clearClientCache) |
+   +---------------------------------------------------------------+
         |        |       |     |       |       |      |      |     |     |
         v        v       v     v       v       v      v      v     v     v
    Hyperliquid Binance Bybit  OKX  Bitget  KuCoin  Gate Coinbase Kraken HTX
@@ -42,6 +45,10 @@ Every request goes through the open-source [Siebly](https://siebly.io) JavaScrip
 | `get_crypto_candles` | `exchange`, `symbol`, `interval` (1m, 5m, 15m, 1h, 4h, 1d), `limit` (1-200, default 24) | OHLCV candles |
 | `get_crypto_markets` | `base` or `query`, `exchanges`, `limit` (1-100, default 20) | Status, tick size, step size, minimum size, max leverage |
 | `get_hyperliquid_funding` | `coins`, `limit` (1-100, default 15) | Hourly and annualised funding, open interest, mark, oracle and mid prices |
+| `analyse_crypto_orderbook_imbalance` | `exchange`, `symbol`, `levels` (1-50, default 10) | Top-of-book bid/ask depth, volume and notional imbalance, directional pressure |
+| `analyse_cross_exchange_spread` | `symbol`, `exchanges` | Best bid/ask venues, mid dispersion (bps), crossed-book check, tightest/widest venues |
+| `analyse_hyperliquid_funding_extremes` | `sampleSize` (5-200, default 50), `topN` (1-20, default 5) | Highest positive funding, most negative funding and highest 24h volume Hyperliquid perps |
+| `analyse_crypto_candles` | `exchange`, `symbol`, `interval`, `limit` (2-200, default 24) | Open/close change, high/low range, VWAP, average bar range (bps), realised volatility (bps) |
 | `prepare_or_place_limit_order` | `exchange`, `symbol`, `side`, `size`, `price`, `dryRun` | Typed Siebly SDK request (dry run) or the exchange response |
 
 All schemas are strict, so optional inputs are nullable. Symbols are passed as a base asset (`BTC`, `eth`, `SOL-PERP`, `btc-usdt`) and mapped to each venue's market format for you.
@@ -49,13 +56,19 @@ All schemas are strict, so optional inputs are nullable. Symbols are passed as a
 ## Install
 
 ```bash
+npm install crypto-openai-agent-tools @openai/agents
+```
+
+Or from source:
+
+```bash
 git clone https://github.com/harbourlark/crypto-openai-agent-tools.git
 cd crypto-openai-agent-tools
 npm install
-npm run build
+npm test
 ```
 
-Requires Node.js 20 or later. Running an agent needs `OPENAI_API_KEY`; the tools themselves and `npm run smoke` do not.
+Requires Node.js 20 or later. Running an agent needs `OPENAI_API_KEY`; the tools themselves, `npm test` and `npm run smoke` do not.
 
 ## Quick start with `@openai/agents`
 
@@ -71,7 +84,7 @@ const agent = createCryptoMarketAgent({
 
 const result = await run(
   agent,
-  "Compare the BTC mid across exchanges and show Hyperliquid funding for BTC and ETH.",
+  "Compare the BTC spread across exchanges and rank the top Hyperliquid funding extremes.",
 );
 console.log(result.finalOutput);
 ```
@@ -84,9 +97,22 @@ import { createCryptoAgentTools } from "crypto-openai-agent-tools";
 
 const agent = new Agent({
   name: "Research desk",
-  instructions: "Always call a tool for live prices. No investment advice.",
+  instructions: "Always call a tool for live prices and analytics. No investment advice.",
   tools: createCryptoAgentTools({ includeOrderTool: false }),
 });
+```
+
+### Pure zero-network analytics subpath
+
+Import the analytics helpers directly without pulling in `@openai/agents` or exchange network clients:
+
+```ts
+import {
+  computeOrderBookImbalance,
+  summariseCrossExchangeSpread,
+  summariseCandles,
+  rankHyperliquidFundingExtremes,
+} from "crypto-openai-agent-tools/analytics";
 ```
 
 ### Call the data layer directly
@@ -104,11 +130,13 @@ clearClientCache(); // optional: drop the cached Siebly clients
 
 | Export | Description |
 | --- | --- |
-| `createCryptoMarketAgent(options?)` | Ready-to-run `Agent` with all tools and `DEFAULT_INSTRUCTIONS` |
-| `createCryptoAgentTools(options?)` | Array of the 6 tools (or 5 with `includeOrderTool: false`) |
-| `createTickerTool(options?)`, `createMarketsTool(options?)` | Multi-exchange tools accepting `MarketToolOptions` |
-| `createOrderBookTool()`, `createCandlesTool()`, `createHyperliquidFundingTool()` | Single tools |
+| `createCryptoMarketAgent(options?)` | Ready-to-run `Agent` with all 10 tools and `DEFAULT_INSTRUCTIONS` |
+| `createCryptoAgentTools(options?)` | Array of the 10 tools (9 with `includeOrderTool: false`, 6 with `includeAnalyticsTools: false`) |
+| `createTickerTool(options?)`, `createMarketsTool(options?)`, `createCrossExchangeSpreadTool(options?)` | Multi-exchange tools accepting `MarketToolOptions` |
+| `createOrderBookTool()`, `createCandlesTool()`, `createHyperliquidFundingTool()` | Live market data tools |
+| `createOrderBookImbalanceTool()`, `createHyperliquidFundingExtremesTool()`, `createCandleSummaryTool()` | Live analytics tools |
 | `createLimitOrderTool(options?)` | Guarded order tool accepting `PlaceLimitOrderOptions` |
+| `computeOrderBookImbalance`, `summariseCrossExchangeSpread`, `summariseCandles`, `rankHyperliquidFundingExtremes` | Pure zero-network analytics (also exported from `crypto-openai-agent-tools/analytics`) |
 | `fetchTicker`, `fetchExchangeOrderBook`, `fetchCandles`, `fetchMarkets`, `inspectBase`, `searchMarkets`, `fetchHyperliquidPerps` | Data functions used by the tools |
 | `prepareLimitOrder`, `placeLimitOrder`, `submitPreparedOrder` | Order helpers built on each SDK's exported request types |
 | `getPublicClient(key)`, `clearClientCache()` | Lazy cached public Siebly REST clients |
@@ -118,9 +146,10 @@ clearClientCache(); // optional: drop the cached Siebly clients
 
 | Option | Type | Default | Applies to |
 | --- | --- | --- | --- |
-| `exchanges` | `ExchangeId[]` | all 10 | ticker and markets tools when the model passes `null` (validated and deduplicated) |
+| `exchanges` | `ExchangeId[]` | all 10 | ticker, markets and cross-exchange spread tools when the model passes `null` (validated and deduplicated) |
 | `timeoutMs` | `number` (100-120000) | `12000` | per-exchange timeout for multi-exchange calls |
 | `includeOrderTool` | `boolean` | `true` | `createCryptoAgentTools` / `createCryptoMarketAgent` |
+| `includeAnalyticsTools` | `boolean` | `true` | `createCryptoAgentTools` / `createCryptoMarketAgent` |
 | `credentials` | `ExchangeCredentials` | none | order submission only |
 | `maxNotionalUsd` | `number` | `100` | order tool hard cap |
 | `maxDistanceFromMidBps` | `number` (1-5000) | `1000` | rejects prices too far from the live mid |
@@ -166,13 +195,14 @@ const agent = createCryptoMarketAgent({
 
 See [SECURITY.md](./SECURITY.md).
 
-## Live smoke test (no keys)
+## Tests and live smoke check (no keys)
 
 ```bash
-npm run smoke
+npm test       # zero-network unit tests for analytics, tool composition and validation
+npm run smoke  # live mainnet FunctionTool.invoke() checks across all 10 exchanges
 ```
 
-Runs every tool through `FunctionTool.invoke()` against live mainnet public data: tickers and candles on all 10 exchanges, Hyperliquid and Binance order books, markets lookup, Hyperliquid funding, dry-run orders, plus rejection checks for blank symbols, unknown exchanges, out-of-range limits, the notional cap and the distance-from-mid guardrail. No OpenAI or exchange keys needed.
+`npm run smoke` runs all 10 tools through `FunctionTool.invoke()` against live mainnet public data: tickers and candles on all 10 exchanges, Hyperliquid and Binance order books, markets lookup, Hyperliquid funding, all 4 analytics tools, dry-run orders, plus rejection checks for blank symbols, unknown exchanges, out-of-range limits, the notional cap and the distance-from-mid guardrail. No OpenAI or exchange keys needed.
 
 ## Troubleshooting
 

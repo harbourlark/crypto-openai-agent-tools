@@ -2,10 +2,14 @@ import { RunContext, type FunctionTool } from "@openai/agents";
 import {
   ALL_EXCHANGES,
   createCandlesTool,
+  createCandleSummaryTool,
+  createCrossExchangeSpreadTool,
   createCryptoMarketAgent,
+  createHyperliquidFundingExtremesTool,
   createHyperliquidFundingTool,
   createLimitOrderTool,
   createMarketsTool,
+  createOrderBookImbalanceTool,
   createOrderBookTool,
   createTickerTool,
   clearClientCache,
@@ -34,7 +38,7 @@ async function call<T>(t: FunctionTool<unknown, never, unknown>, input: object):
 }
 
 const agent = createCryptoMarketAgent();
-check("agent", agent.tools.length === 6, agent.tools.map((t) => t.name).join(", "));
+check("agent", agent.tools.length === 10, agent.tools.map((t) => t.name).join(", "));
 
 const ticker = await call<{ tickers: ExchangeTicker[]; errors: { exchange: string; message: string }[] }>(
   createTickerTool(), { symbol: "BTC", exchanges: null });
@@ -68,6 +72,23 @@ check("markets BTC", markets.markets.length > 0, markets.markets.length + " prim
 const funding = await call<{ perps: { coin: string; fundingRateAnnualisedPct: number; openInterest: number; markPrice: number }[] }>(
   createHyperliquidFundingTool(), { coins: ["BTC", "ETH", "SOL"], limit: null });
 for (const p of funding.perps) check("funding " + p.coin, p.markPrice > 0, "mark " + p.markPrice + " funding " + p.fundingRateAnnualisedPct + "% APR OI " + p.openInterest);
+
+// Analytics tools (v0.2.0)
+const imbalance = await call<{ pressure: string; volumeImbalance: number; midPrice: number }>(
+  createOrderBookImbalanceTool(), { exchange: "hyperliquid", symbol: "BTC", levels: 10 });
+check("analytics orderbook imbalance", imbalance.midPrice > 0, "HL BTC " + imbalance.pressure + " (vol imb " + imbalance.volumeImbalance + ")");
+
+const spread = await call<{ summary: { venueCount: number; bestBidVenue: string; bestAskVenue: string; midDispersionBps: number } }>(
+  createCrossExchangeSpreadTool(), { symbol: "ETH", exchanges: ["hyperliquid", "binance", "bybit", "okx"] });
+check("analytics cross-exchange spread", spread.summary.venueCount >= 3, spread.summary.venueCount + " venues, best bid " + spread.summary.bestBidVenue + ", best ask " + spread.summary.bestAskVenue + ", dispersion " + spread.summary.midDispersionBps + " bps");
+
+const extremes = await call<{ totalPerps: number; highestPositive: { coin: string }[]; highestVolume: { coin: string }[] }>(
+  createHyperliquidFundingExtremesTool(), { sampleSize: 30, topN: 3 });
+check("analytics hyperliquid funding extremes", extremes.totalPerps >= 10 && extremes.highestVolume.length > 0, extremes.totalPerps + " perps scanned, top vol " + extremes.highestVolume[0]?.coin);
+
+const candleSummary = await call<{ count: number; vwap: number; realisedVolatilityBps: number }>(
+  createCandleSummaryTool(), { exchange: "hyperliquid", symbol: "BTC", interval: "1h", limit: 12 });
+check("analytics candle summary", candleSummary.count === 12 && candleSummary.vwap > 0, "HL BTC 12x1h VWAP " + candleSummary.vwap + ", vol " + candleSummary.realisedVolatilityBps + " bps");
 
 for (const exchange of ["hyperliquid", "binance"] as const) {
   const mid = ticker.tickers.find((t) => t.exchange === exchange)?.midPrice ?? 0;

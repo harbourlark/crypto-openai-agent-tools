@@ -1,7 +1,7 @@
 {
   "name": "crypto-openai-agent-tools",
-  "version": "0.1.1",
-  "description": "OpenAI Agents SDK (@openai/agents) TypeScript tools for live crypto market data and guarded orders across 10 exchanges via Siebly SDKs",
+  "version": "0.2.0",
+  "description": "OpenAI Agents SDK (@openai/agents) TypeScript tools and zero-network market analytics for live crypto data and guarded orders across 10 exchanges via Siebly SDKs",
   "type": "module",
   "license": "MIT",
   "author": "harbourlark",
@@ -11,6 +11,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./analytics": {
+      "types": "./dist/analytics.d.ts",
+      "import": "./dist/analytics.js"
     },
     "./package.json": "./package.json"
   },
@@ -25,8 +29,9 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
     "smoke": "tsc && node dist/examples/smoke.js",
-    "prepublishOnly": "npm run typecheck && npm run build"
+    "prepublishOnly": "npm run typecheck && npm test"
   },
   "engines": {
     "node": ">=20.0.0"
@@ -52,6 +57,8 @@
     "crypto-exchange-api",
     "crypto-trading",
     "market-data",
+    "orderbook-imbalance",
+    "funding-rates",
     "hyperliquid",
     "hyperliquid-api",
     "hyperliquid-sdk",

@@ -1,6 +1,7 @@
 # crypto-openai-agent-tools
 
 [![CI](https://github.com/harbourlark/crypto-openai-agent-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/harbourlark/crypto-openai-agent-tools/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/crypto-openai-agent-tools.svg)](https://www.npmjs.com/package/crypto-openai-agent-tools)
 [![Node.js >=20](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg)](https://www.typescriptlang.org/)
 [![OpenAI Agents SDK](https://img.shields.io/badge/%40openai%2Fagents-0.24-black.svg)](https://github.com/openai/openai-agents-js)

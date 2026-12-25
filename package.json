@@ -24,7 +24,8 @@
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
-    "SECURITY.md"
+    "SECURITY.md",
+    "llms.txt"
   ],
   "scripts": {
     "build": "tsc",
@@ -83,7 +84,14 @@
     "kraken-api",
     "htx",
     "htx-api",
-    "siebly"
+    "siebly",
+    "hyperliquid api",
+    "hyperliquid sdk",
+    "hyperliquid typescript sdk",
+    "hyperliquid javascript sdk",
+    "binance api",
+    "binance typescript sdk",
+    "crypto exchange api"
   ],
   "dependencies": {
     "@openai/agents": "^0.24.0",
